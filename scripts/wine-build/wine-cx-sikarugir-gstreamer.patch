@@ -1,0 +1,117 @@
+diff --git a/build.sh b/build.sh
+index 92765f5..8e3aa0f 100755
+--- a/build.sh
++++ b/build.sh
+@@ -47,8 +47,15 @@ else
+     run deps "$ROOT/scripts/build-deps.sh"
+ fi
+ 
++step "2b/4 GStreamer $GST_VERSION (official macOS packages, for video decoding)"
++run gstreamer "$ROOT/scripts/build-gstreamer.sh"
++
+ step "3/4 Wine (the long one)"
+-run wine "$ROOT/scripts/build-wine.sh"
++if [ -f "$WBUILD/Makefile" ] && ! grep -q '^GSTREAMER_LIBS = .*gstreamer' "$WBUILD/Makefile"; then
++    run wine "$ROOT/scripts/build-wine.sh" --reconfigure   # older build tree without GStreamer
++else
++    run wine "$ROOT/scripts/build-wine.sh"
++fi
+ 
+ step "4/4 packaging Sikarugir engine"
+ run package "$ROOT/scripts/package-engine.sh"
+diff --git a/config.sh b/config.sh
+index f274ee8..739e8fc 100644
+--- a/config.sh
++++ b/config.sh
+@@ -7,7 +7,7 @@ CX_SHA256=ac99c8ca4b3848f3e81784135f023df266b61c2345726ea55a50b3e030dd6872
+ CX_URL="https://media.codeweavers.com/pub/crossover/source/crossover-sources-${CX_VERSION}.tar.gz"
+ 
+ # Engine revision for this CX_VERSION (bump when you rebuild with changes, same CX version).
+-ENGINE_REV=4
++ENGINE_REV=5
+ 
+ # Sikarugir engine naming: WS12Wine<Name>.tar.xz (WS12 = Wineskin 12 wrapper format).
+ ENGINE_NAME="WS12WineCX${CX_VERSION%.0}_${ENGINE_REV}"
+@@ -19,12 +19,19 @@ GECKO_VERSION=2.47.4
+ GECKO_X86_SHA256=2cfc8d5c948602e21eff8a78613e1826f2d033df9672cace87fed56e8310afb6
+ GECKO_X64_SHA256=fd88fc7e537d058d7a8abf0c1ebc90c574892a466de86706a26d254710a82814
+ 
++# Henny: GStreamer for winegstreamer (all Media Foundation/DirectShow decoders).
++# Official universal macOS packages, unpacked by scripts/build-gstreamer.sh.
++GST_VERSION=1.26.11
++GST_SHA256=bd6f3ad26126a6db726608f15622efaec383d672daa0a309775785d42c326f9c
++GST_DEVEL_SHA256=5135a7bc87a75a512f0017aa52e9774d47a5d3eca380210b815d5dc0648bb7bf
++
+ export MACOSX_DEPLOYMENT_TARGET=14.0
+ 
+ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ DL="$ROOT/downloads"
+ SOURCES="$ROOT/sources"          # extracted CX drop: $SOURCES/sources/{wine,gnutls,freetype}
+ DEPS="$ROOT/build/deps"          # x86_64 host libraries
++GST="$ROOT/build/gstreamer"      # unpacked GStreamer.framework/Versions/1.0 (universal)
+ TOOLS="$ROOT/build/wine-tools"   # native arm64 winebuild/widl/wrc...
+ WBUILD="$ROOT/build/wine-x86_64"
+ INSTALL="$ROOT/build/wine-install"
+diff --git a/scripts/build-wine.sh b/scripts/build-wine.sh
+index 81f3294..b247497 100755
+--- a/scripts/build-wine.sh
++++ b/scripts/build-wine.sh
+@@ -53,7 +53,7 @@ if [ ! -f Makefile ] || [ "${1:-}" = "--reconfigure" ]; then
+         --with-mingw \
+         --disable-tests \
+         --without-alsa --without-capi --with-coreaudio --without-cups --without-dbus \
+-        --without-fontconfig --with-freetype --with-gnutls --without-gphoto --without-gstreamer \
++        --without-fontconfig --with-freetype --with-gnutls --without-gphoto --with-gstreamer \
+         --without-krb5 --without-netapi --without-oss --without-pulse --without-sane --with-sdl \
+         --without-udev --without-usb --without-v4l2 --with-vulkan --without-x --without-wayland \
+         --with-ffmpeg --without-inotify --without-pcap \
+@@ -68,7 +68,9 @@ if [ ! -f Makefile ] || [ "${1:-}" = "--reconfigure" ]; then
+         FREETYPE_CFLAGS="-I$DEPS/include/freetype2" FREETYPE_LIBS="-L$DEPS/lib -lfreetype" \
+         SDL2_CFLAGS="-I$DEPS/include/SDL2 -D_THREAD_SAFE" SDL2_LIBS="-L$DEPS/lib -lSDL2" \
+         GNUTLS_CFLAGS="-I$DEPS/include" GNUTLS_LIBS="-L$DEPS/lib -lgnutls" \
+-        FFMPEG_CFLAGS="-I$DEPS/include" FFMPEG_LIBS="-L$DEPS/lib -lavformat -lavcodec -lavutil"
++        FFMPEG_CFLAGS="-I$DEPS/include" FFMPEG_LIBS="-L$DEPS/lib -lavformat -lavcodec -lavutil" \
++        GSTREAMER_CFLAGS="-I$GST/include/gstreamer-1.0 -I$GST/include/glib-2.0 -I$GST/lib/glib-2.0/include -I$GST/include" \
++        GSTREAMER_LIBS="-L$GST/lib -lgstreamer-1.0 -lgstvideo-1.0 -lgstaudio-1.0 -lgsttag-1.0 -lgstbase-1.0 -lgobject-2.0 -lglib-2.0"
+ fi
+ 
+ # configure turns optional features off silently; fail early if one we rely on is missing.
+@@ -76,6 +78,7 @@ for need in SONAME_LIBFREETYPE SONAME_LIBGNUTLS SONAME_LIBSDL2 SONAME_LIBVULKAN;
+     grep -q "#define $need " include/config.h || { echo "missing $need in config.h" >&2; exit 1; }
+ done
+ grep -q '#define HAVE_FFMPEG 1' include/config.h || { echo "FFmpeg not enabled" >&2; exit 1; }
++grep -q '^GSTREAMER_LIBS = .*gstreamer' Makefile || { echo "GStreamer not enabled (see config.log)" >&2; exit 1; }
+ 
+ make -j"$JOBS"
+ rm -rf "$INSTALL"
+@@ -89,6 +92,8 @@ for knob in WINE_SIMULATE_WRITECOPY CX_APPLEGPTK_LIBD3DSHARED_PATH WINEDLLPATH_D
+ done
+ grep -qa WINE_VK_MASK_UNSUPPORTED_FEATURES "$INSTALL/lib/wine/x86_64-windows/winevulkan.dll" \
+     || { echo "winevulkan.dll lacks the feature-masking patch (patches/0002)" >&2; exit 1; }
++[ -f "$INSTALL/lib/wine/x86_64-unix/winegstreamer.so" ] \
++    || { echo "winegstreamer.so missing: videos in games won't decode" >&2; exit 1; }
+ [ -f "$INSTALL/lib/wine/x86_64-windows/xgameruntime.dll" ] \
+     || { echo "xgameruntime.dll missing (patches/0004)" >&2; exit 1; }
+ echo "wine installed at $INSTALL"
+diff --git a/scripts/package-engine.sh b/scripts/package-engine.sh
+index 5bf5d31..02a3ee1 100755
+--- a/scripts/package-engine.sh
++++ b/scripts/package-engine.sh
+@@ -36,6 +36,9 @@ if otool -L "$B"/lib/*.dylib "$B"/lib/wine/x86_64-unix/*.so | grep -q "$ROOT/bui
+     echo "absolute build paths left in binaries" >&2; exit 1
+ fi
+ 
++# --- GStreamer (winegstreamer's decoders) ----------------------------------------------------
++"$ROOT/scripts/bundle-gstreamer.sh" "$B"
++
+ # --- Wine Mono / Gecko (unpacked, like the official engines) ----------------------------------
+ fetch "https://dl.winehq.org/wine/wine-mono/$MONO_VERSION/wine-mono-$MONO_VERSION-x86.tar.xz" \
+     "$MONO_SHA256" "wine-mono-$MONO_VERSION-x86.tar.xz"
+@@ -58,6 +61,7 @@ codesign -f -s - "$B/bin/wine" "$B/bin/wineserver" 2>/dev/null || true
+ 
+ # --- sanity -------------------------------------------------------------------------------------
+ grep -qa WINE_SIMULATE_WRITECOPY "$B/lib/wine/x86_64-unix/ntdll.so"
++[ -f "$B/lib/gstreamer-1.0/libgstlibav.dylib" ]
+ if arch -x86_64 /usr/bin/true 2>/dev/null; then
+     WINEDLLPATH="" "$B/bin/wine" --version || echo "warning: wine --version failed (check Rosetta)" >&2
+ fi

@@ -1,7 +1,7 @@
 {
   "format": 1,
-  "revision": 1,
-  "updated": "2026-11-21",
+  "revision": 2,
+  "updated": "2026-12-28",
   "profiles": [
     {
       "id": "battlenet",
@@ -91,6 +91,22 @@
         "runtime": "11.31.0",
         "date": "2026-11-21",
         "result": "broken"
+      }
+    },
+    {
+      "id": "bluey-old-runtime",
+      "name": "Bluey: The Videogame (runtime too old)",
+      "programs": [
+        "Project biscuits.exe"
+      ],
+      "runtimeBelow": "11.34.0",
+      "notice": "Bluey's intro video needs Henny's Wine runtime 11.34.0 or later. Without it the game stops on a black screen after the controller notice. Reopen Henny to get the runtime update it offers, then start the game again.",
+      "notes": "The game plays an MP4 (H.264 + AAC) through Media Foundation before its menu. Runtimes before 11.34.0 were built without GStreamer, so Wine has no H.264 or AAC decoder and the game waits forever. 11.34.0 bundles GStreamer and needs no settings.",
+      "tested": {
+        "runtime": "11.34.0",
+        "date": "2026-12-28",
+        "result": "works",
+        "with": "Intro video plays and the main menu loads (Steam)"
       }
     }
   ]

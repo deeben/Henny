@@ -64,6 +64,11 @@ tar -xJf "$ENGINE" -C "$WORK/engine"
 mv "$WORK/engine/wswine.bundle" "$LIB/Wine"
 [[ -L "$LIB/Wine/bin/wine" ]] || { echo "bin/wine must be a symlink for CrossOver's loader" >&2; exit 1; }
 ln -s wine "$LIB/Wine/bin/wine64"
+# Without winegstreamer (Wine built without GStreamer) games' videos never decode: Media Foundation
+# has no H.264/AAC decoders. See scripts/wine-build/README.md.
+if [[ ! -f "$LIB/Wine/lib/wine/x86_64-unix/winegstreamer.so" || ! -d "$LIB/Wine/lib/gstreamer-1.0" ]]; then
+    echo "warning: engine has no winegstreamer/GStreamer; in-game videos (Unity, MF) will not play" >&2
+fi
 # 0008 corrupts the macOS QoS TSD slot and makes cfprefsd crash (see wine-cx-sikarugir/patches/disabled)
 if grep -qa WINE_FIBER_GS_MIRROR "$LIB/Wine/lib/wine/x86_64-windows/kernelbase.dll"; then
     echo "warning: engine still has the fiber %gs mirror patch (0008); Henny sets WINE_FIBER_GS_MIRROR=0" >&2
